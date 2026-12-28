@@ -328,10 +328,11 @@ def try_array_path_bag(
         gather_estimate: Optional[int] = None
         if trace_active or policy != "force":
             gather_estimate = sum(lookup_degree(index, frontier, xp) for index in hop_indexes)
-            if int(frontier.shape[0]) >= threshold:
-                return None
-            if gather_estimate >= gather_frac * n_edges:
-                return None
+            if policy != "force":
+                if int(frontier.shape[0]) >= threshold:
+                    return None
+                if gather_estimate >= gather_frac * n_edges:
+                    return None
             if trace_active:
                 admission_details.append({
                     "hop": (edge_position // 2) + 1,

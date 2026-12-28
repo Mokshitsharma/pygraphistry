@@ -492,3 +492,39 @@ def test_the_property_index_seed_seam_is_the_one_that_runs():
         frame_bindings._seed_rows_via_property_index = original
     assert seen["n"], "the property-index seed seam was not the one that ran"
     assert sorted(out._nodes.rows()) == [(2,), (3,)]
+
+
+@pytest.mark.parametrize("policy,serves", [("force", True), ("use", False)])
+def test_index_trace_does_not_change_the_serving_path(policy, serves, monkeypatch):
+    """``index_trace()`` reports the array route's choice, it never makes it (#3201).
+
+    Both hops of this seed are above the cost thresholds, so ``use`` declines. ``force``
+    skips the cost gates, and must do so with a trace active as well.
+    """
+    from graphistry.compute.gfql.index.api import index_trace
+    from graphistry.compute.gfql.lazy.engine.polars.chain_specializations import bindings_select
+
+    original = bindings_select.try_array_path_bag
+    served = []
+
+    def recording(*args, **kwargs):
+        bag = original(*args, **kwargs)
+        served.append(bag is not None)
+        return bag
+
+    monkeypatch.setattr(bindings_select, "try_array_path_bag", recording)
+    g = _graph()
+    ops = [*MIDDLES["two_hops"], rows(), select([("mid", "m.id"), ("tid", "t.id")])]
+    with routes_off(["polars-point-rows", "point-rows"]):
+        untraced = g.gfql(ops, engine="polars", index_policy=policy)._nodes
+        with index_trace() as trace:
+            traced = g.gfql(ops, engine="polars", index_policy=policy)._nodes
+    assert served == [serves, serves]
+    _assert_identical(traced, untraced)
+
+    # The estimates that would have declined the route are still in the trace.
+    if serves:
+        steps = [step for step in trace if step.get("op") == "indexed_traversal" and step.get("served")]
+        hops = steps[0]["hop_details"]
+        assert [hop["hop"] for hop in hops] == [1, 2]
+        assert all(hop["frontier_n"] >= hop["key_threshold"] for hop in hops)
